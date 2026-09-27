@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 from loguru import logger
 from langchain_core.messages import HumanMessage
 import uuid
-import datetime
+from datetime import datetime, date, timedelta
 
 from models.schemas import (
     PromptRequest, 
