@@ -4,7 +4,7 @@ gunicorn
 pydantic
 pydantic-settings
 sqlalchemy
-psycopg2-binary
+psycopg[binary]
 langgraph
 langchain
 langchain-openai
