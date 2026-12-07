@@ -1,14 +1,8 @@
-import sys
-
-# Prevent Azure App Service platform agents (/agents/python) from shadowing virtualenv packages
-sys.path = [p for p in sys.path if "/agents/python" not in p]
-if "typing_extensions" in sys.modules:
-    del sys.modules["typing_extensions"]
-
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from loguru import logger
+import sys
 
 from core.config import settings
 from core.database import engine, Base

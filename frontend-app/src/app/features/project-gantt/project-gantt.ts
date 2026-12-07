@@ -1,4 +1,4 @@
-import { Component, OnInit, ViewEncapsulation, ElementRef, ViewChild, AfterViewInit, inject, NgZone, ChangeDetectorRef } from '@angular/core';
+import { Component, OnInit, ViewEncapsulation, ElementRef, ViewChild, AfterViewInit, inject, NgZone, ChangeDetectorRef, HostListener } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { MatIconModule } from '@angular/material/icon';
 import { MatButtonModule } from '@angular/material/button';
@@ -35,6 +35,11 @@ export class ProjectGantt implements AfterViewInit, OnInit {
   isValidationErrorModalOpen = false;
   validationErrors: string[] = [];
   eligiblePredecessors: any[] = [];
+  /** Predecessor chosen for a new ("+") task; linked once the server returns the real task id. */
+  pendingDraftPredecessor = new Map<string, string>();
+  predSearch = '';
+  predDropdownOpen = false;
+  predActiveIndex = -1;
 
   tasks: any = {
     data: [],
@@ -361,6 +366,18 @@ export class ProjectGantt implements AfterViewInit, OnInit {
       return true;
     });
 
+    // A newly added task is saved immediately and the server returns a real id.
+    // Keep the open edit modal pointing at the new id so Save (and the predecessor link) still works.
+    gantt.attachEvent("onTaskIdChange", (oldId, newId) => {
+      if (this.editingTask && String(this.editingTask.id) === String(oldId)) {
+        this.editingTask.id = newId;
+      }
+    });
+
+    // NOTE: with gantt.config.details_on_create (default), the "+" button inserts the row silently
+    // with a `$new` flag and does NOT call addTask / the data processor. The row only becomes real
+    // when saveTask() calls gantt.addTask(); closeModal() removes it silently on Cancel.
+
     gantt.attachEvent("onAfterLinkAdd", (id, link) => {
       this.ngZone.run(() => {
         gantt.render();
@@ -429,8 +446,20 @@ export class ProjectGantt implements AfterViewInit, OnInit {
         if (entity === "task") {
           if (action === "create") {
             this.aiService.createGanttTask(projectId, data).subscribe({
-              next: (res) => {
+              next: (res: any) => {
                 resolve(res);
+                // Predecessor chosen for a brand-new task: link it now that the server id exists.
+                const predId = this.pendingDraftPredecessor.get(String(id));
+                this.pendingDraftPredecessor.delete(String(id));
+                if (predId && res?.tid) {
+                  this.aiService.createGanttLink(projectId, {
+                    id: 'link_' + Date.now(), source: predId, target: res.tid, type: "0"
+                  }).subscribe({
+                    next: () => this.onProjectChange(),
+                    error: () => this.onProjectChange()
+                  });
+                  return;
+                }
                 this.onProjectChange();
               },
               error: (err) => reject(err)
@@ -457,7 +486,10 @@ export class ProjectGantt implements AfterViewInit, OnInit {
         } else if (entity === "link") {
           if (action === "create") {
             this.aiService.createGanttLink(projectId, data).subscribe({
-              next: (res) => resolve(res),
+              next: (res) => {
+                resolve(res);
+                this.onProjectChange(); // reload so the saved predecessor shows in the column
+              },
               error: (err) => reject(err)
             });
           } else if (action === "update") {
@@ -467,7 +499,10 @@ export class ProjectGantt implements AfterViewInit, OnInit {
             });
           } else if (action === "delete") {
             this.aiService.deleteGanttLink(projectId, String(id)).subscribe({
-              next: (res) => resolve(res),
+              next: (res) => {
+                resolve(res);
+                this.onProjectChange();
+              },
               error: (err) => reject(err)
             });
           }
@@ -1073,6 +1108,16 @@ export class ProjectGantt implements AfterViewInit, OnInit {
     return errors;
   }
 
+  /** Subtask = row whose parent is a task (not the project row). */
+  isSubtaskRow(task: any): boolean {
+    if (!task || !task.parent || task.parent === gantt.config.root_id) return false;
+    try {
+      return gantt.isTaskExists(task.parent) && gantt.getTask(task.parent).type !== 'project';
+    } catch (e) {
+      return false;
+    }
+  }
+
   calculateDerivedValues(task: any) {
     const childIds = gantt.getChildren(task.id);
     let calculatedProgressPercent = Math.round((task.progress || 0) * 100);
@@ -1171,27 +1216,27 @@ export class ProjectGantt implements AfterViewInit, OnInit {
         if (gantt.isChildOf(t.id, task.id)) return;
         if (this.isTaskDependentOn(t.id, task.id)) return;
 
-        const isSubtask = t.parent && t.parent !== gantt.config.root_id;
-        let category = 'Task';
-        let parentName = '';
-        if (isSubtask) {
-          category = 'Subtask';
-          try {
-            const pTask = gantt.getTask(t.parent);
-            if (pTask) parentName = pTask.text;
-          } catch (e) {}
-        }
+        // Hierarchy: Project ($level 0) -> Task ($level 1) -> Subtask ($level 2)
+        let parentTask: any = null;
+        try {
+          if (t.parent && t.parent !== gantt.config.root_id) parentTask = gantt.getTask(t.parent);
+        } catch (e) {}
+        const isSubtask = parentTask ? parentTask.type !== 'project' : false;
 
         candidates.push({
           id: String(t.id),
           text: t.text,
-          category,
-          parentName,
+          category: isSubtask ? 'Subtask' : 'Task',
+          parentId: parentTask ? String(parentTask.id) : '',
+          parentName: isSubtask && parentTask ? parentTask.text : '',
           status: t.status || 'Not Started',
           type: t.type
         });
       });
       this.eligiblePredecessors = candidates;
+      this.predSearch = '';
+      this.predDropdownOpen = false;
+      this.refreshPredFilter();
 
       const currentPreds = this.getPredecessors(task);
       const selectedPredecessorId = currentPreds.length > 0 ? String(currentPreds[0].id) : "";
@@ -1202,10 +1247,13 @@ export class ProjectGantt implements AfterViewInit, OnInit {
       this.editingTask = {
         ...task,
         hasChildren,
+        isNew: !!task.$new,
         selectedPredecessorId,
         originalPredecessorId: selectedPredecessorId,
         status: task.status || 'To Do',
-        progressPercent: isUnstarted ? 0 : derived.progressPercent,
+        // Parent tasks always show the average of their subtasks (their own status may still be "To Do").
+        progressPercent: hasChildren ? derived.progressPercent : (isUnstarted ? 0 : derived.progressPercent),
+        isSubtask: this.isSubtaskRow(task),
         Actual_start_date: task.type === 'project' || hasChildren 
           ? (derived.Actual_start_date || "") 
           : (isUnstarted ? (task.Actual_start_date || "") : (task.Actual_start_date || (task.start_date ? (typeof task.start_date === 'string' ? task.start_date : this.formatDate(task.start_date)) : ""))),
@@ -1241,9 +1289,16 @@ export class ProjectGantt implements AfterViewInit, OnInit {
 
   closeModal() {
     this.ngZone.run(() => {
-      const state = gantt.getState() as any;
-      if (this.editingTask && state.new_task === this.editingTask.id) {
-        gantt.deleteTask(this.editingTask.id);
+      if (this.editingTask) {
+        const id = this.editingTask.id;
+        // Cancel on a new ("+") task/subtask: remove the unsaved row silently (same as gantt's own
+        // lightbox cancel) so no delete/create request is ever sent to the server.
+        if (gantt.isTaskExists(id) && (gantt.getTask(id) as any).$new) {
+          gantt.silent(() => {
+            (gantt as any).$data.tasksStore.removeItem(id);
+          });
+          gantt.refreshData();
+        }
       }
       this.isModalOpen = false;
       this.editingTask = null;
@@ -1263,13 +1318,26 @@ export class ProjectGantt implements AfterViewInit, OnInit {
         return;
       }
       
-      const originalTask = gantt.getTask(this.editingTask.id);
+      let originalTask: any = null;
+      try {
+        originalTask = gantt.isTaskExists(this.editingTask.id) ? gantt.getTask(this.editingTask.id) : null;
+      } catch (e) {}
+      if (!originalTask) {
+        this.activeErrors = ['Task is still being saved. Please wait a moment and click Save again.'];
+        this.cdr.detectChanges();
+        return;
+      }
       if (originalTask) {
         // Handle Predecessor link update
         const oldPredId = this.editingTask.originalPredecessorId;
         const newPredId = this.editingTask.selectedPredecessorId;
 
-        if (oldPredId !== newPredId) {
+        const isDemo = !this.selectedProject || this.selectedProject.project_id === 'demo-maritime-project-001';
+        const isNewTask = !!originalTask.$new;
+        if (isNewTask && !isDemo) {
+          // New task has only a temporary id: link it after the server creates the task.
+          if (newPredId) this.pendingDraftPredecessor.set(String(originalTask.id), String(newPredId));
+        } else if (oldPredId !== newPredId) {
           // Remove old link(s) for this target
           const targetLinks = [...(originalTask.$target || [])];
           targetLinks.forEach((linkId: string | number) => {
@@ -1305,7 +1373,8 @@ export class ProjectGantt implements AfterViewInit, OnInit {
 
         if (isUnstarted) {
           originalTask.unscheduled = false;
-          originalTask.progress = 0;
+          // A parent task's progress comes from its subtasks; don't wipe it just because its own status is "To Do".
+          originalTask.progress = this.editingTask.hasChildren ? (this.editingTask.progressPercent || 0) / 100 : 0;
           
           originalTask['Actual_start_date'] = "";
           originalTask['Actual_end_date'] = "";
@@ -1365,7 +1434,13 @@ export class ProjectGantt implements AfterViewInit, OnInit {
           }
         }
 
-        gantt.updateTask(originalTask.id);
+        if (isNewTask) {
+          // First save of a "+" row: make it a real task. addTask triggers the data processor "create".
+          delete originalTask.$new;
+          gantt.addTask(originalTask, originalTask.parent, gantt.getTaskIndex(originalTask.id));
+        } else {
+          gantt.updateTask(originalTask.id);
+        }
         this.recalculateProgressAndRender();
       }
       
@@ -1647,6 +1722,129 @@ export class ProjectGantt implements AfterViewInit, OnInit {
       return false;
     }
     return true;
+  }
+
+  // ---------- Searchable predecessor dropdown ----------
+
+  private predMatches(p: any, q: string): boolean {
+    if (!q) return true;
+    return [p.text, p.parentName, p.status].some(v => (v || '').toLowerCase().includes(q));
+  }
+
+  // Filtered lists are computed only when the search text / candidates change (not via getters),
+  // so the DOM rows stay stable between mousedown and click and selection works reliably.
+  filteredPredTasks: any[] = [];
+  filteredPredSubtaskGroups: { parentId: string; parentName: string; items: any[] }[] = [];
+  predNavItems: any[] = [];
+
+  refreshPredFilter() {
+    const q = this.predSearch.trim().toLowerCase();
+    this.filteredPredTasks = this.eligiblePredecessors.filter(p => p.category === 'Task' && this.predMatches(p, q));
+    const groups = new Map<string, { parentId: string; parentName: string; items: any[] }>();
+    this.eligiblePredecessors
+      .filter(p => p.category === 'Subtask' && this.predMatches(p, q))
+      .forEach(p => {
+        if (!groups.has(p.parentId)) groups.set(p.parentId, { parentId: p.parentId, parentName: p.parentName, items: [] });
+        groups.get(p.parentId)!.items.push(p);
+      });
+    this.filteredPredSubtaskGroups = Array.from(groups.values());
+    const subs: any[] = [];
+    this.filteredPredSubtaskGroups.forEach(g => subs.push(...g.items));
+    this.predNavItems = [...this.filteredPredTasks, ...subs];
+  }
+
+  trackPredById = (_: number, p: any) => p.id;
+  trackPredGroup = (_: number, g: any) => g.parentId;
+
+  /** Select on mousedown (before any blur/re-render can swallow the click). */
+  onPredOptionMouseDown(event: MouseEvent, id: string) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.selectPredecessor(id);
+  }
+
+  get selectedPredOption(): any | null {
+    const id = this.editingTask?.selectedPredecessorId;
+    if (!id) return null;
+    return this.eligiblePredecessors.find(p => p.id === String(id)) || null;
+  }
+
+  isPredStatusCompleted(status: string): boolean {
+    return (status || '').trim().toLowerCase() === 'completed';
+  }
+
+  togglePredDropdown(event?: Event) {
+    event?.stopPropagation();
+    this.predDropdownOpen = !this.predDropdownOpen;
+    if (this.predDropdownOpen) {
+      this.predSearch = '';
+      this.refreshPredFilter();
+      const selIdx = this.predNavItems.findIndex(p => p.id === String(this.editingTask?.selectedPredecessorId || ''));
+      this.predActiveIndex = selIdx;
+      setTimeout(() => {
+        const el = document.querySelector('.pred-search-input') as HTMLInputElement | null;
+        el?.focus();
+      });
+    }
+  }
+
+  closePredDropdown() {
+    this.predDropdownOpen = false;
+    this.predActiveIndex = -1;
+  }
+
+  selectPredecessor(id: string) {
+    this.ngZone.run(() => {
+      if (!this.editingTask) return;
+      this.editingTask.selectedPredecessorId = String(id || '');
+      this.closePredDropdown();
+      this.onPredecessorChange();
+      this.cdr.detectChanges();
+    });
+  }
+
+  onPredSearchChange() {
+    this.refreshPredFilter();
+    this.predActiveIndex = this.predNavItems.length > 0 ? 0 : -1;
+  }
+
+  onPredKeydown(event: KeyboardEvent) {
+    const items = this.predNavItems;
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      if (items.length) this.predActiveIndex = (this.predActiveIndex + 1) % items.length;
+      this.scrollActivePredIntoView();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (items.length) this.predActiveIndex = (this.predActiveIndex - 1 + items.length) % items.length;
+      this.scrollActivePredIntoView();
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      const item = items[this.predActiveIndex];
+      if (item) this.selectPredecessor(item.id);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      this.closePredDropdown();
+    }
+  }
+
+  isPredActive(item: any): boolean {
+    const active = this.predNavItems[this.predActiveIndex];
+    return !!active && active.id === item.id;
+  }
+
+  private scrollActivePredIntoView() {
+    setTimeout(() => {
+      document.querySelector('.pred-option.active')?.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
+  @HostListener('document:click', ['$event'])
+  onDocumentClickForPred(event: MouseEvent) {
+    if (!this.predDropdownOpen) return;
+    const target = event.target as HTMLElement;
+    if (!target.closest('.pred-combobox')) this.closePredDropdown();
   }
 
   clearPredecessor() {

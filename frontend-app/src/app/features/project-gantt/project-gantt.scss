@@ -811,6 +811,155 @@ body.dark-mode {
     flex: 1;
   }
 
+  .pred-combobox {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .pred-combobox-trigger {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    background: #fff;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    font-size: 0.9rem;
+    color: #0f172a;
+    cursor: pointer;
+    text-align: left;
+
+    &:hover, &.open { border-color: #3b82f6; }
+    &.open { box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.15); }
+
+    .pred-trigger-text {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .pred-parent-hint { color: #64748b; font-size: 0.8rem; }
+    .pred-placeholder { flex: 1; color: #64748b; }
+    .pred-caret { font-size: 20px; width: 20px; height: 20px; color: #64748b; }
+  }
+
+  .pred-kind-tag {
+    flex-shrink: 0;
+    font-size: 0.68rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    padding: 2px 6px;
+    border-radius: 4px;
+
+    &.task { background: #dbeafe; color: #1d4ed8; }
+    &.subtask { background: #ede9fe; color: #6d28d9; }
+  }
+
+  .pred-dropdown-panel {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    z-index: 1000;
+    background: #fff;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    box-shadow: 0 10px 25px rgba(15, 23, 42, 0.15);
+    overflow: hidden;
+  }
+
+  .pred-search-box {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px;
+    border-bottom: 1px solid #e2e8f0;
+
+    mat-icon { font-size: 18px; width: 18px; height: 18px; color: #94a3b8; }
+    input {
+      flex: 1;
+      border: none;
+      outline: none;
+      font-size: 0.875rem;
+      background: transparent;
+      color: inherit;
+      padding: 2px 0;
+    }
+  }
+
+  .pred-options {
+    max-height: 260px;
+    overflow-y: auto;
+    padding: 4px 0;
+  }
+
+  .pred-group-header {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 6px 12px 4px;
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #475569;
+    background: #f1f5f9;
+  }
+
+  .pred-subgroup-header {
+    padding: 6px 12px 2px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #64748b;
+  }
+
+  .pred-option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    font-size: 0.85rem;
+    color: #0f172a;
+    cursor: pointer;
+
+    &.pred-sub { padding-left: 24px; }
+    &.pred-none { color: #64748b; }
+    &:hover, &.active { background: #eff6ff; }
+    &.selected { background: #dbeafe; font-weight: 600; }
+
+    .pred-opt-icon {
+      font-size: 16px; width: 16px; height: 16px;
+      color: #2563eb;
+      flex-shrink: 0;
+      &.sub { color: #7c3aed; text-align: center; line-height: 16px; }
+    }
+    .pred-opt-text {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .pred-opt-status {
+      flex-shrink: 0;
+      font-size: 0.7rem;
+      padding: 1px 6px;
+      border-radius: 10px;
+      background: #f1f5f9;
+      color: #475569;
+      &.done { background: #dcfce7; color: #15803d; }
+    }
+  }
+
+  .pred-no-match {
+    padding: 12px;
+    text-align: center;
+    font-size: 0.85rem;
+    color: #94a3b8;
+  }
+
   .btn-clear-pred {
     display: inline-flex;
     align-items: center;
@@ -931,6 +1080,23 @@ body.dark-mode {
   }
 
   .predecessor-select-row {
+    .pred-combobox-trigger, .pred-dropdown-panel {
+      background: #0f172a;
+      border-color: #334155;
+      color: #e2e8f0;
+    }
+    .pred-search-box { border-color: #334155; }
+    .pred-group-header { background: #1e293b; color: #94a3b8; }
+    .pred-option {
+      color: #e2e8f0;
+      &:hover, &.active { background: #1e293b; }
+      &.selected { background: #1e3a8a; }
+      .pred-opt-status { background: #334155; color: #cbd5e1; &.done { background: rgba(22, 163, 74, 0.25); color: #86efac; } }
+    }
+    .pred-kind-tag {
+      &.task { background: rgba(59, 130, 246, 0.25); color: #93c5fd; }
+      &.subtask { background: rgba(139, 92, 246, 0.25); color: #c4b5fd; }
+    }
     .btn-clear-pred {
       background-color: rgba(239, 68, 68, 0.2);
       border-color: #ef4444;

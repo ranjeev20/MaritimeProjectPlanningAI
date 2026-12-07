@@ -45,7 +45,7 @@
 <div class="custom-modal-backdrop" *ngIf="isModalOpen" (click)="closeModal()">
   <div class="custom-modal-content" (click)="$event.stopPropagation()">
     <div class="modal-header">
-      <h3>Edit Task / Subtask</h3>
+      <h3>{{ editingTask?.isNew ? 'Add new task/subtask' : 'Edit Task / Subtask' }}</h3>
       <button class="close-btn" (click)="closeModal()">&times;</button>
     </div>
 
@@ -62,7 +62,7 @@
       </div>
 
       <div class="form-group">
-        <label>Task Name</label>
+        <label>{{ editingTask.isSubtask ? 'Subtask Name' : 'Task Name' }}</label>
         <input type="text" [(ngModel)]="editingTask.text" placeholder="Enter task name" />
       </div>
 
@@ -86,13 +86,61 @@
           </span>
         </label>
         <div class="predecessor-select-row">
-          <select [(ngModel)]="editingTask.selectedPredecessorId" (change)="onPredecessorChange()">
-            <option value="">-- None (No Predecessor) --</option>
-            <option *ngFor="let pred of eligiblePredecessors" [value]="pred.id">
-              {{ pred.category === 'Subtask' ? '↳ [Subtask]' : '📦 [Task]' }} {{ pred.text }}
-              {{ pred.parentName ? ' (under ' + pred.parentName + ')' : '' }} - {{ pred.status }}
-            </option>
-          </select>
+          <div class="pred-combobox" (keydown)="onPredKeydown($event)">
+            <button type="button" class="pred-combobox-trigger" [class.open]="predDropdownOpen" (click)="togglePredDropdown($event)">
+              <ng-container *ngIf="selectedPredOption as sel; else noPred">
+                <span class="pred-kind-tag" [class.task]="sel.category === 'Task'" [class.subtask]="sel.category === 'Subtask'">{{ sel.category }}</span>
+                <span class="pred-trigger-text">
+                  {{ sel.text }}<span class="pred-parent-hint" *ngIf="sel.parentName"> · {{ sel.parentName }}</span>
+                </span>
+              </ng-container>
+              <ng-template #noPred><span class="pred-placeholder">-- None (No Predecessor) --</span></ng-template>
+              <mat-icon class="pred-caret">{{ predDropdownOpen ? 'expand_less' : 'expand_more' }}</mat-icon>
+            </button>
+
+            <div class="pred-dropdown-panel" *ngIf="predDropdownOpen">
+              <div class="pred-search-box">
+                <mat-icon>search</mat-icon>
+                <input type="text" class="pred-search-input" placeholder="Search task, subtask, parent or status..."
+                  [(ngModel)]="predSearch" (ngModelChange)="onPredSearchChange()" autocomplete="off" />
+              </div>
+
+              <div class="pred-options">
+                <div class="pred-option pred-none" [class.selected]="!editingTask.selectedPredecessorId" (mousedown)="onPredOptionMouseDown($event, '')">
+                  -- None (No Predecessor) --
+                </div>
+
+                <ng-container *ngIf="filteredPredTasks.length">
+                  <div class="pred-group-header">Tasks</div>
+                  <div class="pred-option" *ngFor="let p of filteredPredTasks; trackBy: trackPredById"
+                    [class.selected]="p.id === editingTask.selectedPredecessorId" [class.active]="isPredActive(p)"
+                    (mousedown)="onPredOptionMouseDown($event, p.id)">
+                    <mat-icon class="pred-opt-icon">folder</mat-icon>
+                    <span class="pred-opt-text">{{ p.text }}</span>
+                    <span class="pred-opt-status" [class.done]="isPredStatusCompleted(p.status)">{{ p.status }}</span>
+                  </div>
+                </ng-container>
+
+                <ng-container *ngIf="filteredPredSubtaskGroups.length">
+                  <div class="pred-group-header">Subtasks</div>
+                  <ng-container *ngFor="let g of filteredPredSubtaskGroups; trackBy: trackPredGroup">
+                    <div class="pred-subgroup-header">{{ g.parentName }}</div>
+                    <div class="pred-option pred-sub" *ngFor="let p of g.items; trackBy: trackPredById"
+                      [class.selected]="p.id === editingTask.selectedPredecessorId" [class.active]="isPredActive(p)"
+                      (mousedown)="onPredOptionMouseDown($event, p.id)">
+                      <span class="pred-opt-icon sub">↳</span>
+                      <span class="pred-opt-text">{{ p.text }}</span>
+                      <span class="pred-opt-status" [class.done]="isPredStatusCompleted(p.status)">{{ p.status }}</span>
+                    </div>
+                  </ng-container>
+                </ng-container>
+
+                <div class="pred-no-match" *ngIf="!filteredPredTasks.length && !filteredPredSubtaskGroups.length">
+                  No matching tasks or subtasks
+                </div>
+              </div>
+            </div>
+          </div>
           <button type="button" class="btn-clear-pred" (click)="clearPredecessor()" *ngIf="editingTask.selectedPredecessorId" title="Remove Predecessor Dependency">
             <mat-icon style="font-size: 16px; width: 16px; height: 16px; vertical-align: middle;">close</mat-icon>
             Remove
