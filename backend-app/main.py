@@ -9,7 +9,7 @@ from core.database import engine, Base
 import models.domain
 from api.routes import projects, auth, users, survey_reports
 
-from sqlalchemy import text
+from sqlalchemy import text 
 
 # Ensure database tables exist
 Base.metadata.create_all(bind=engine)
